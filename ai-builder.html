@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Fortuna Hybrid — AI website generator</title>
+<meta name="description" content="Generate a standalone website using actual local Ollama or supported browser AI, with no paid cloud fallback.">
+<style>
+:root{font:16px system-ui,-apple-system,sans-serif;background:#0c1324;color:#edf4ff;color-scheme:dark}
+*{box-sizing:border-box}body{margin:0}main{max-width:1250px;margin:auto;padding:clamp(14px,3vw,35px)}h1{font-size:clamp(1.8rem,4vw,2.8rem);margin:.35em 0}p{line-height:1.5;color:#c6d5ed}a{color:#b5d7ff}label{font-weight:650;display:block;margin:14px 0 6px}textarea{min-height:140px;resize:vertical}textarea,input,select{width:100%;border-radius:9px;border:1px solid #8da5cc;background:#18253d;padding:13px;color:white;font:inherit}button{border:0;border-radius:9px;background:#b9d9ff;color:#0a1a2d;padding:12px 17px;font:inherit;font-weight:700;cursor:pointer}button:disabled{opacity:.48;cursor:not-allowed}.muted{font-size:.91rem}.secondary{background:#304866;color:white;border:1px solid #859bbd}.layout{display:grid;grid-template-columns:minmax(270px,420px) minmax(0,1fr);gap:18px}.panel{border:1px solid #516988;border-radius:13px;background:#111e32;padding:17px;min-width:0}.actions{display:flex;gap:10px;flex-wrap:wrap;margin:14px 0}.status{min-height:2.8em;font-weight:650}iframe{width:100%;min-height:560px;background:white;border-radius:9px;border:1px solid #8d9fb8}pre{white-space:pre-wrap;overflow-wrap:anywhere}details{margin-top:12px}summary{cursor:pointer}*:focus-visible{outline:3px solid #ffd46c;outline-offset:3px}@media(max-width:800px){.layout{grid-template-columns:1fr}iframe{min-height:430px}}
+</style>
+</head>
+<body><main>
+<p class="muted"><a href="site-builder.html">Use the no-AI template builder instead</a></p>
+<h1>Build a website with local AI</h1>
+<p>Describe your website. Fortuna asks an already-installed local Ollama model, or a supported built-in browser AI model, to write complete HTML/CSS/JavaScript. No cloud API provider is configured, and unavailable local inference never silently becomes a template.</p>
+<div class="layout">
+<section class="panel">
+<label for="request">Describe the website you want</label>
+<textarea id="request" maxlength="3000" placeholder="Build a one-page wildlife rescue organization website with a navigation bar, information sections, and a contact email link.">Make a responsive one-page community website with a welcome section, three informative cards, accessible navigation, and an email contact link.</textarea>
+<label for="engine">Local AI provider</label>
+<select id="engine"><option value="ollama">Ollama on this computer (recommended)</option><option value="browser">Built-in browser LanguageModel API</option></select>
+<label for="model">Ollama model already installed</label><input id="model" maxlength="110" value="qwen3:4b" spellcheck="false" autocomplete="off">
+<p class="muted">Ollama must already be running locally at <code>127.0.0.1:11434</code>, with browser-origin access permitted. Fortuna will not pull a model or contact a hosted AI provider. If you host this page, local-network browser policy may restrict Ollama access.</p>
+<div class="actions"><button id="generate" type="button">Generate using real local AI</button><button id="cancel" class="secondary" type="button" disabled>Cancel</button></div>
+<p role="status" aria-live="polite" id="status" class="status">Ready. The local model has not been queried.</p>
+<p id="provider" class="muted">Provider: none. Choose an installed local Ollama model or compatible browser AI.</p>
+<div class="actions"><button id="download" class="secondary" type="button" disabled>Download generated HTML</button><button id="edit" class="secondary" type="button" disabled>Revise this website with AI</button></div>
+<p class="muted">HTML output is AI-generated code. The preview is isolated and blocks outside network requests. Review downloaded HTML and JavaScript before opening it outside this preview or publishing it.</p>
+<details><summary>What works without AI?</summary><p>The separate <a href="site-builder.html">template builder</a> can still generate and download websites offline. Its results are not presented as AI-generated.</p></details>
+</section>
+<section class="panel">
+<h2>Generated website preview</h2>
+<iframe title="AI-created website preview" id="preview" sandbox="allow-scripts" referrerpolicy="no-referrer"></iframe>
+<details><summary>View generated HTML source</summary><pre id="source"></pre></details>
+</section>
+</div>
+</main>
+<script>
+"use strict";
+const $=id=>document.getElementById(id);
+const generate=$("generate"),cancel=$("cancel"),status=$("status"),provider=$("provider"),download=$("download"),edit=$("edit"),preview=$("preview"),source=$("source"),request=$("request"),engine=$("engine"),model=$("model");
+let html="",active=null,sequence=0,busy=false,session=null;
+const OLLAMA_ORIGIN="http://127.0.0.1:11434";
+const setStatus=message=>status.textContent=message;
+function setBusy(value){busy=value;generate.disabled=value;cancel.disabled=!value;edit.disabled=value||!html;request.disabled=value;engine.disabled=value;model.disabled=value;}
+function invalidate(){html="";preview.srcdoc="";source.textContent="";download.disabled=true;edit.disabled=true;}
+function htmlFromModel(value){
+  let response=String(value||"").trim();
+  const fenced=response.match(/^```(?:html)?\s*([\s\S]*?)\s*```$/i);
+  if(fenced)response=fenced[1].trim();
+  const start=response.search(/<!doctype html\s*>|<html[\s>]/i);
+  if(start<0)throw new Error("The model returned no HTML document. Try a simpler request.");
+  response=response.slice(start);
+  const end=response.search(/<\/html\s*>/i);
+  if(end<0)throw new Error("The AI result is incomplete. Try a shorter prompt.");
+  response=response.slice(0,end+7);
+  if(response.length>300000)throw new Error("Generated HTML is too large to preview.");
+  if(!/<head[\s>]/i.test(response)||!/<body[\s>]/i.test(response))throw new Error("Generated result is missing head/body.");
+  return response;
+}
+const previewPolicy="default-src 'none'; base-uri 'none'; connect-src 'none'; form-action 'none'; frame-src 'none'; object-src 'none'; img-src data: blob:; font-src data:; media-src data: blob:; style-src 'unsafe-inline'; script-src 'unsafe-inline'";
+function safePreview(doc){
+  // srcdoc uses an opaque origin because sandbox lacks allow-same-origin.
+  // A restrictive CSP limits active preview scripts to local code without network access.
+  const guard='<meta http-equiv="Content-Security-Policy" content="'+previewPolicy+'">';
+  return doc.replace(/<head\b[^>]*>/i,match=>match+guard);
+}
+function publish(value){
+  const result=htmlFromModel(value);
+  html=result;
+  preview.srcdoc=safePreview(result);
+  source.textContent=result;
+  download.disabled=false;
+  edit.disabled=false;
+}
+async function runOllama(prompt,signal,modelName){
+  if(!/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,109}$/.test(modelName))throw new Error("Enter a valid installed Ollama model name.");
+  setStatus("Requesting real local Ollama inference ("+modelName+")…");
+  let response;
+  try{
+    response=await fetch(OLLAMA_ORIGIN+"/api/generate",{
+      method:"POST",mode:"cors",credentials:"omit",cache:"no-store",
+      headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({model:modelName,prompt,stream:false,think:false,options:{num_predict:7500}}),
+      signal
+    });
+  }catch(error){
+    if(signal.aborted)throw new DOMException("Cancelled","AbortError");
+    throw new Error("Cannot reach local Ollama. Start Ollama, confirm the model exists, and allow this page's browser origin (CORS/private-network access). Details: "+error.message);
+  }
+  if(!response.ok){
+    const detail=(await response.text()).slice(0,450);
+    throw new Error("Ollama HTTP "+response.status+": "+detail);
+  }
+  const payload=await response.json();
+  if(payload.error)throw new Error("Ollama: "+String(payload.error).slice(0,400));
+  if(typeof payload.response!=="string"||!payload.response.trim())throw new Error("Ollama returned no generated website content.");
+  return payload.response;
+}
+function deadlineController(controller,ms){
+  // Real request abort, not Promise.race: prevents abandoned generations consuming resources.
+  const timer=setTimeout(()=>controller.abort(new Error("Generation timed out after "+Math.round(ms/1000)+" seconds.")),ms);
+  return ()=>clearTimeout(timer);
+}
+async function runModel(prompt,signal){
+  if(!("LanguageModel" in window)||typeof window.LanguageModel.availability!=="function"||typeof window.LanguageModel.create!=="function"){
+    throw new Error("This browser has no compatible on-device LanguageModel API. No AI call was made.");
+  }
+  const availability=await window.LanguageModel.availability();
+  if(availability==="unavailable")throw new Error("This browser's on-device model is unavailable.");
+  if(signal.aborted)throw new DOMException("Cancelled","AbortError");
+  setStatus(availability==="downloadable"||availability==="downloading"?"The browser is preparing its on-device model…":"Running the on-device AI model…");
+  const current=await window.LanguageModel.create({monitor:m=>m.addEventListener("downloadprogress",e=>setStatus("Downloading model: "+Math.round(e.loaded*100)+"%"))});
+  session=current;
+  try{
+    if(signal.aborted)throw new DOMException("Cancelled","AbortError");
+    const text=await current.prompt(prompt,{signal});
+    if(signal.aborted)throw new DOMException("Cancelled","AbortError");
+    return text;
+  }finally{
+    try{current.destroy?.();}catch{}
+    if(session===current)session=null;
+  }
+}
+function instructions(goal,previous){
+  return "Create a complete, original, standalone HTML5 website based on this request. Output ONLY valid HTML, beginning with <!doctype html> and ending with </html>. Include responsive CSS in a <style> element, semantic navigation and headings, visible realistic copy, accessible labels, keyboard focus styles, and working HTML/CSS. JavaScript is permitted only where useful, placed inline. No external libraries, scripts, analytics, forms that send data, or remote assets. Never include API credentials. Keep output under 25000 characters. Do not write a plan, markdown or explanatory text. USER REQUEST:\n"+goal+(previous?"\nREVISION BASE: Improve the following existing site and retain its useful content:\n"+previous.slice(0,16000):"");
+}
+async function execute(revision){
+  if(busy)return;
+  const goal=request.value.trim();if(!goal){setStatus("Enter a website request first.");request.focus();return;}
+  if(revision&&!html){setStatus("Generate a site before revising it.");return;}
+  const old=revision?html:"";if(!revision)invalidate();
+  const controller=new AbortController(),id=++sequence,selected=engine.value,selectedModel=model.value.trim();
+  const stopTimer=deadlineController(controller,selected==="ollama"?180000:120000);
+  active=controller;setBusy(true);
+  provider.textContent=selected==="ollama"?"Provider: Ollama on 127.0.0.1:11434 (local, no cloud API key).":"Provider: checking on-device browser AI (no cloud request).";
+  try{
+    const task=instructions(goal,old);
+    const answer=selected==="ollama"?await runOllama(task,controller.signal,selectedModel):await runModel(task,controller.signal);
+    if(controller.signal.aborted||id!==sequence)throw new DOMException("Cancelled","AbortError");
+    publish(answer);
+    provider.textContent=selected==="ollama"?"Provider: local Ollama "+selectedModel+"; model response received.":"Provider: browser on-device LanguageModel API; model response received.";
+    setStatus(revision?"AI revision generated; review before downloading.":"AI website generated; review before downloading.");
+  }catch(e){
+    if(!revision)invalidate();
+    setStatus(e.name==="AbortError"?(controller.signal.reason?.message||"Generation cancelled."):"No new AI website produced: "+e.message);
+    provider.textContent=e.name==="AbortError"?"Cancelled before publishing output.":"AI output unavailable. No template was substituted.";
+  }finally{
+    stopTimer();
+    if(id===sequence){try{session?.destroy?.();}catch{}session=null;active=null;setBusy(false);}
+  }
+}
+generate.addEventListener("click",()=>execute(false));
+edit.addEventListener("click",()=>execute(true));
+cancel.addEventListener("click",()=>{active?.abort();sequence++;try{session?.destroy?.();}catch{}session=null;active=null;setBusy(false);setStatus("Cancelled. No new result published.");});
+download.addEventListener("click",()=>{
+  if(!html)return;
+  const url=URL.createObjectURL(new Blob([html],{type:"text/html;charset=utf-8"}));
+  const a=document.createElement("a");a.download="fortuna-ai-website.html";a.href=url;a.click();
+  setTimeout(()=>URL.revokeObjectURL(url),1000);
+});
+</script>
+</body></html>
