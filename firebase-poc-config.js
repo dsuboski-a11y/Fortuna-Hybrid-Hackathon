@@ -7,7 +7,7 @@
 // The included App Check site key is public-facing (not a private secret).
 // Without an authorized Web API key, inference stays unavailable.
 window.FORTUNA_FIREBASE_CONFIG = {
-  apiKey: "",
+  apiKey: "AIzaSyCLk_TV_JjpOGM1jWjE10H6E2n00MW2fTg",
   authDomain: "fortuna-website-d0154.firebaseapp.com",
   projectId: "fortuna-website-d0154",
   storageBucket: "fortuna-website-d0154.firebasestorage.app",
