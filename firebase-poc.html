@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Fortuna — Firebase proof of concept</title>
+<style>
+:root{font:16px system-ui,sans-serif;color-scheme:dark;background:#0e1729;color:#f2f7ff}*{box-sizing:border-box}body{margin:0}main{max-width:1050px;margin:auto;padding:clamp(16px,4vw,38px)}h1{margin-bottom:8px}p{line-height:1.5;color:#d1def1}a{color:#a7d2ff}.grid{display:grid;grid-template-columns:minmax(240px,390px) 1fr;gap:18px}.panel{border:1px solid #5c7497;border-radius:14px;padding:18px;min-width:0}textarea,select{width:100%;border-radius:8px;padding:12px;background:#1c2c45;color:white;font:inherit;border:1px solid #8ca9ce}textarea{min-height:150px;resize:vertical}button{background:#aed3ff;color:#081a32;border:0;border-radius:8px;padding:12px;font:inherit;font-weight:700;cursor:pointer}.secondary{background:#334e75;color:white;border:1px solid #93b2da}button:disabled{opacity:.45;cursor:not-allowed}label{display:block;font-weight:600;margin:12px 0}.status{font-weight:700}iframe{width:100%;min-height:470px;border:1px solid #8599b6;border-radius:9px;background:white}pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:240px;overflow:auto}.actions{display:flex;gap:8px;flex-wrap:wrap}@media(max-width:750px){.grid{grid-template-columns:1fr}iframe{min-height:340px}}
+</style>
+</head>
+<body><main>
+<p><a href="index.html">Fortuna Hybrid</a> · <a href="ai-builder.html">Earlier optional developer AI routes</a></p>
+<h1>Firebase AI: one-click website proof of concept</h1>
+<p>Enter a request. With a configured Firebase AI Logic project and App Check, Fortuna asks Gemini to generate one self-contained web page, previews it safely and lets you save the HTML. No Ollama or extension required. Cloud requests send your description to Google.</p>
+<div class="grid"><section class="panel">
+<label for="prompt">Describe your page</label>
+<textarea id="prompt" maxlength="1200">Create a welcoming one-page site for a community wildlife rescue group, with a mission statement, three services and a contact section.</textarea>
+<label for="task">What should Firebase do?</label>
+<select id="task"><option value="answer">Answer a question (smallest live AI test)</option><option value="website">Generate a website (HTML preview and download)</option></select>
+<label for="inference-mode">Inference route</label>
+<select id="inference-mode">
+<option value="cloud">Cloud only (Firebase AI Logic)</option>
+<option value="hybrid">Prefer Chrome on-device; allow Firebase cloud fallback</option>
+<option value="local">On-device only; never send this prompt to cloud</option>
+</select>
+<p>Cloud modes may send your request to Google. The local-only mode uses Firebase's on-device SDK route and cannot fall back to the cloud. Chrome on-device requires supported desktop Chrome and an available model. The SDK does not run until Firebase Web app and App Check are configured. No mode is tested yet.</p>
+<div class="actions"><button id="run">Ask Firebase AI</button><button id="local-check" type="button" class="secondary">Ask Chrome local AI (no Firebase)</button><button id="save" disabled>Download HTML</button></div>
+<p id="local-result" role="status" aria-live="polite">Local Chrome AI has not been checked. Requires a supported desktop Chrome model; no Firebase account is needed for this diagnostic.</p>
+<p id="status" role="status" aria-live="polite" class="status">Not connected. No inference request has been made.</p>
+<p id="route">Inference route: none</p>
+<p id="setup">Operator gate: Firebase Web config and App Check reCAPTCHA Enterprise site key required. Visitors need no account or model install for cloud mode.</p>
+<p>Generated HTML is untrusted code. Review it before opening the downloaded file outside this sandbox.</p>
+</section><section class="panel"><h2>Firebase AI response</h2>
+<pre id="answer" aria-live="polite">No Firebase response received.</pre>
+<h3>Website preview (HTML requests only)</h3>
+<iframe id="preview" sandbox="allow-scripts" referrerpolicy="no-referrer" title="Generated site preview"></iframe>
+<details><summary>Generated source</summary><pre id="source"></pre></details>
+</section></div>
+</main>
+<script src="./firebase-poc-config.js"></script>
+<script type="module">
+import {initializeApp} from "https://www.gstatic.com/firebasejs/12.8.0/firebase-app.js";
+import {initializeAppCheck, ReCaptchaEnterpriseProvider} from "https://www.gstatic.com/firebasejs/12.8.0/firebase-app-check.js";
+import {getAI,getGenerativeModel,GoogleAIBackend,InferenceMode} from "https://www.gstatic.com/firebasejs/12.8.0/firebase-ai.js";
+const $=id=>document.getElementById(id),run=$("run"),save=$("save"),status=$("status"),route=$("route"),preview=$("preview"),source=$("source"),task=$("task"),answerBox=$("answer"),inferenceMode=$("inference-mode");
+let generated="",busy=false,firebaseRuntime=null,localBusy=false;
+const previewCsp="default-src 'none'; base-uri 'none'; connect-src 'none'; form-action 'none'; frame-src 'none'; object-src 'none'; img-src data: blob:; font-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'";
+function parseHtml(answer){
+ let value=String(answer||"").trim().replace(/^\x60\x60\x60(?:html)?\s*/i,"").replace(/\s*\x60\x60\x60$/,"");
+ const start=value.search(/<!doctype html\s*>|<html[\s>]/i);
+ if(start<0)throw new Error("The AI response did not contain an HTML document.");
+ value=value.slice(start);
+ const end=value.search(/<\/html\s*>/i);
+ if(end<0)throw new Error("AI output ended before the HTML document was complete.");
+ value=value.slice(0,end+7);
+ if(value.length>100000||!/<head[\s>]/i.test(value)||!/<body[\s>]/i.test(value))throw new Error("Invalid or oversized HTML document.");
+ return value;
+}
+function setBusy(b){busy=b;run.disabled=b;$("prompt").disabled=b;inferenceMode.disabled=b;task.disabled=b;$("local-check").disabled=b||localBusy;}
+// Local diagnostic is intentionally separate from Firebase AI Logic hybrid
+// inference and is NOT evidence of competition-compliant Firebase routing.
+$("local-check").addEventListener("click",async()=>{
+ if(busy||localBusy)return;
+ const output=$("local-result"),button=$("local-check"),goal=$("prompt").value.trim();
+ if(!goal){output.textContent="Enter a prompt first.";return;}
+ if(typeof window.LanguageModel==="undefined" || typeof window.LanguageModel.availability!=="function" || typeof window.LanguageModel.create!=="function"){
+  output.textContent="Chrome local AI API is unavailable in this browser. No model was called.";return;
+ }
+ localBusy=true;button.disabled=true;output.textContent="Checking Chrome local AI model availability…";
+ let session=null;
+ try{
+  const state=await window.LanguageModel.availability();
+  if(state==="unavailable"){output.textContent="Chrome local AI model is unavailable on this device.";return;}
+  output.textContent=state==="downloadable"||state==="downloading"?"Chrome may download an on-device model; preparing…":"Generating locally with Chrome AI…";
+  session=await window.LanguageModel.create({monitor(m){m.addEventListener("downloadprogress",event=>{output.textContent="Downloading local Chrome model: "+Math.round(event.loaded*100)+"%";});}});
+  // Keep this response short to verify real local inference, not a full website.
+  const response=await session.prompt("Answer in 2-3 sentences with a concrete idea for this request: "+goal);
+  output.textContent="Chrome on-device AI response (not Firebase hybrid): "+String(response||"").slice(0,2500);
+ }catch(error){output.textContent="Chrome local AI failed: "+(error?.message||String(error));}
+ finally{try{session?.destroy?.();}catch{}localBusy=false;button.disabled=busy;}
+});
+task.addEventListener("change",()=>{run.textContent=task.value==="website"?"Generate website via Firebase":"Ask Firebase AI";generated="";save.disabled=true;preview.srcdoc="";source.textContent="";answerBox.textContent="No Firebase response received.";});
+run.addEventListener("click",async()=>{
+ if(busy)return;
+ const config=window.FORTUNA_FIREBASE_CONFIG,siteKey=window.FORTUNA_APPCHECK_SITE_KEY;
+ if(!config?.apiKey||!config?.projectId||!config?.appId||!siteKey){status.textContent="Not configured: add Firebase web config and App Check reCAPTCHA Enterprise site key to firebase-poc-config.js. No request sent.";return;}
+ if(window.FORTUNA_FIREBASE_INFERENCE_APPROVED!==true){status.textContent="Firebase credentials are configured, but App Check registration, authorized website and Spark/no-billing status are not yet verified. Inference remains disabled; no request sent.";return;}
+ const goal=$("prompt").value.trim();if(!goal){status.textContent="Enter a website request.";return;}
+ if(!window.isSecureContext){status.textContent="Use HTTPS or localhost for Firebase App Check. No request sent.";return;}
+ generated="";save.disabled=true;preview.srcdoc="";source.textContent="";answerBox.textContent="Waiting for Firebase response…";route.textContent="Inference route: none";setBusy(true);
+ const selectedMode=inferenceMode.value,webTask=task.value==="website";
+ const deviceRequested=selectedMode!=="cloud";
+ try{
+  status.textContent="Connecting to Firebase AI Logic…";
+  // Initialize exactly once; multiple Generate clicks must not re-register App Check.
+  if(!firebaseRuntime){
+    const app=initializeApp(config);
+    initializeAppCheck(app,{provider:new ReCaptchaEnterpriseProvider(siteKey),isTokenAutoRefreshEnabled:true});
+    firebaseRuntime=getAI(app,{backend:new GoogleAIBackend()});
+  }
+  const ai=firebaseRuntime;
+  // Bound the cloud response size for this one-page proof of concept. This is
+  // NOT a billing guarantee; operator must verify the project is on Spark.
+  const model=getGenerativeModel(ai,{
+    mode:selectedMode==="local"?InferenceMode.ONLY_ON_DEVICE:selectedMode==="hybrid"?InferenceMode.PREFER_ON_DEVICE:InferenceMode.ONLY_IN_CLOUD,
+    inCloudParams:{generationConfig:{maxOutputTokens:webTask?4096:512}}
+  });
+  if(deviceRequested){
+   // Start only after an explicit user click, before the first prompt.
+   // ONLY_ON_DEVICE cannot use cloud. Prefer mode may immediately fall back
+   // while the device model is downloading; source must be checked afterward.
+   status.textContent=selectedMode==="local"?"Preparing on-device model; may take several minutes…":"Preparing on-device model; cloud fallback is permitted…";
+   const initialization=model.initializeDeviceModel();
+   if(selectedMode==="local")await initialization;
+   else initialization.catch(error=>{console.warn("On-device model unavailable; cloud fallback permitted.",error?.message||error);});
+  }
+  status.textContent=webTask?"Requesting a model-generated website…":"Requesting a short Firebase AI response…";
+  const promptText=webTask?"Return ONLY a complete compact standalone HTML5 document beginning with <!doctype html> and ending with </html>. Include semantic markup, inline responsive CSS, accessibility labels, meaningful original content and no external scripts, links to assets, forms that transmit data, analytics or credentials. Stay under 15000 characters. Request: "+goal:"Answer this request concisely and accurately in 2-4 sentences. Do not claim any actions were executed. Request: "+goal;
+  const result=await model.generateContent(promptText);
+  const responseText=result.response.text();
+  answerBox.textContent=responseText||"Firebase returned an empty response.";
+  const sourceKind=result.response.inferenceSource||"UNKNOWN";
+  route.textContent="Inference route: "+sourceKind+(sourceKind==="ON_DEVICE"?" (Firebase on-device verified for this result)":sourceKind==="IN_CLOUD"?" (Firebase cloud used for this result)":" (cannot verify which model executed)");
+  if(selectedMode==="local"&&sourceKind==="IN_CLOUD")throw new Error("Unexpected cloud source in local-only mode. Do not count this as local acceptance.");
+  if(!responseText.trim())throw new Error("Firebase returned no answer text.");
+  if(webTask){
+   const created=parseHtml(responseText);
+   generated=created;source.textContent=created;
+   preview.srcdoc=created.replace(/<head\b[^>]*>/i,m=>m+'<meta http-equiv="Content-Security-Policy" content="'+previewCsp+'">');
+   save.disabled=false;
+   status.textContent="Real Firebase HTML received; preview and download enabled.";
+  }else{status.textContent="Real Firebase response received and displayed. No website was generated.";}
+
+ }catch(error){generated="";save.disabled=true;status.textContent="Generation failed: "+(error?.message||String(error));if(route.textContent==="Inference route: none")route.textContent="No successful result.";answerBox.textContent=answerBox.textContent==="Waiting for Firebase response…"?"No Firebase response received.":answerBox.textContent;}
+ finally{setBusy(false);}
+});
+save.addEventListener("click",()=>{
+ if(!generated)return;
+ const url=URL.createObjectURL(new Blob([generated],{type:"text/html;charset=utf-8"}));
+ const anchor=document.createElement("a");anchor.href=url;anchor.download="fortuna-firebase-site.html";anchor.click();
+ setTimeout(()=>URL.revokeObjectURL(url),1500);
+});
+</script></body></html>
