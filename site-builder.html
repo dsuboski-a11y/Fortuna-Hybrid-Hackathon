@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Fortuna Hybrid — build a real website</title>
+<style>
+:root{font-family:system-ui,-apple-system,sans-serif;color-scheme:dark;background:#0d1324;color:#f0f5ff}*{box-sizing:border-box}body{margin:0}main{max-width:1050px;margin:auto;padding:clamp(16px,4vw,42px)}h1{font-size:clamp(1.7rem,5vw,3rem)}p{line-height:1.5;color:#c4d5ef}label{display:block;font-weight:650;margin-top:12px}input,textarea,select{display:block;width:100%;margin:6px 0 12px;padding:13px;background:#192841;color:white;border:1px solid #7c95b8;border-radius:9px;font:inherit}textarea{min-height:90px}button{padding:12px 18px;border:0;border-radius:9px;background:#a9ccff;color:#111b33;font-weight:750;font:inherit;cursor:pointer}button:disabled{opacity:.5}button.secondary{background:#2d4569;color:white;border:1px solid #8198bb}.actions{display:flex;gap:10px;flex-wrap:wrap;margin:18px 0}.two{display:grid;grid-template-columns:1fr 1fr;gap:20px}@media(max-width:740px){.two{grid-template-columns:1fr}}.panel{padding:18px;border:1px solid #526b8d;border-radius:15px;background:#131f35}iframe{width:100%;min-height:480px;border:1px solid #879ec1;background:white;border-radius:12px}small{color:#b8cbe5}.status{min-height:24px}a{color:#bed7ff}*:focus-visible{outline:3px solid #ffd56c;outline-offset:2px}
+</style>
+</head>
+<body><main>
+<p><strong>Fortuna Hybrid — working prototype</strong> · <a href="ai-builder.html">Build with real local AI when your browser supports it</a></p>
+<h1>Make a website, right here.</h1>
+<p>Describe a simple site, and Fortuna creates a working HTML file you can preview and save. This version runs locally in your browser using templates — <strong>it does not pretend to use an AI coding agent</strong>. You don't need an account.</p>
+<div class="two">
+<section class="panel" aria-label="Website details">
+<form id="builder">
+<label for="name">Website name</label><input id="name" name="name" value="Seawalk Community" maxlength="70" required>
+<label for="tagline">What should visitors know?</label><textarea id="tagline" name="tagline" maxlength="350" required>Neighbors working together to create a thriving community.</textarea>
+<label for="theme">Design</label><select id="theme" name="theme"><option value="ocean">Coastal blue</option><option value="forest">Forest green</option><option value="sunset">Warm sunset</option></select>
+<label for="features">What sections do you want?</label><select id="features" name="features"><option value="community">About, Projects and Contact</option><option value="portfolio">About, Work and Contact</option><option value="event">About, Schedule and Contact</option></select>
+<label for="about">About section</label><textarea id="about" name="about" maxlength="1000">We bring neighbors together through shared projects and local action.</textarea>
+<label for="details">Projects, work or schedule</label><textarea id="details" name="details" maxlength="1500">Explore our current initiatives and discover ways to get involved.</textarea>
+<label for="blocks">Additional website sections (one per line: Heading | Content)</label><textarea id="blocks" name="blocks" maxlength="3500" placeholder="Our services | What we offer&#10;Visit us | Find out where we work"></textarea><small>Up to eight extra sections. Rearrange lines to change section order. Include a | between each heading and its content.</small>
+<label for="actionUrl">Main action destination</label><input id="actionUrl" name="actionUrl" maxlength="350" value="#contact" placeholder="#contact or https://example.com/signup">
+<small>Use a contact-section link or an HTTPS URL. Other protocols are not allowed.</small>
+<label for="cta">Contact button label</label><input id="cta" name="cta" maxlength="60" value="Get in touch">
+<label for="hero">Cover photo (optional, PNG/JPEG/WebP/GIF, up to 1.5 MB)</label><input id="hero" type="file" accept="image/png,image/jpeg,image/webp,image/gif">
+<label for="heroAlt">Cover photo description (accessibility)</label><input id="heroAlt" name="heroAlt" maxlength="180" placeholder="People enjoying the shoreline">
+<label for="email">Contact email (optional)</label><input id="email" type="email" name="email" maxlength="140" placeholder="hello@example.com">
+<div class="actions"><button type="submit">Build my website</button><button type="button" class="secondary" id="download" disabled>Save website (.html)</button><button type="button" class="secondary" id="saveProject">Save editable project (.json)</button></div>
+<label for="openProject">Open saved project (.json)</label><input id="openProject" type="file" accept="application/json,.json">
+</form>
+<p id="status" class="status" role="status" aria-live="polite">Edit any field to refresh the preview. Download your finished HTML when ready.</p>
+</section>
+<section class="panel" aria-label="Generated website preview">
+<h2>Live website preview</h2><iframe id="preview" title="Generated website preview" sandbox=""></iframe>
+<p><small>Preview is isolated. The saved file runs independently in a normal browser, with no hosting or AI subscription required.</small></p>
+</section>
+</div>
+</main>
+<script>
+"use strict";
+const form=document.getElementById("builder"),preview=document.getElementById("preview"),status=document.getElementById("status"),download=document.getElementById("download");
+let siteHtml="",fileName="my-website.html",heroData="";
+const MAX_IMAGE_BYTES=1500000,MAX_PROJECT_BYTES=2600000;
+const allowedImage=/^data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/]+={0,2}$/;
+const projectFields=["name","tagline","theme","features","about","details","cta","email","heroAlt","blocks","actionUrl"];
+const optionalProjectFields=new Set(["blocks","actionUrl"]);
+const actionUrlSafe=value=>value==="#contact"||value==="#about"||value==="#details"||/^https:\/\/[^\s"\x27<>]+$/i.test(value);
+const invalidate=()=>{siteHtml="";download.disabled=true;};
+const saveBlob=(contents,type,filename)=>{const url=URL.createObjectURL(new Blob([contents],{type}));const a=document.createElement("a");a.href=url;a.download=filename;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
+const escapeHtml=v=>String(v).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const palettes={ocean:["#0b3f63","#d8f4fb","#1775a0"],forest:["#194d3d","#e4f5e5","#39775d"],sunset:["#7b3d48","#fff0e5","#b75e48"]};
+const sections={community:["About our community","Projects we're building","Get in touch"],portfolio:["About me","Selected work","Let's connect"],event:["About the event","Event schedule","Contact the organizers"]};
+function build(){
+const data=Object.fromEntries(new FormData(form).entries());
+const [dark,light,accent]=palettes[data.theme]||palettes.ocean,labels=sections[data.features]||sections.community;
+const name=escapeHtml(data.name.trim()),tagline=escapeHtml(data.tagline.trim()),email=data.email.trim();
+const about=escapeHtml(data.about.trim()),details=escapeHtml(data.details.trim()),cta=escapeHtml(data.cta.trim()||"Contact us");
+const actionUrl=(data.actionUrl||"").trim()||"#contact";
+const blockLines=(data.blocks||"").split(/\r?\n/).map(line=>line.trim()).filter(Boolean);
+if(blockLines.length>8||blockLines.some(line=>!line.includes("|")||!line.split("|")[0].trim()||!line.slice(line.indexOf("|")+1).trim())||!actionUrlSafe(actionUrl)){
+  invalidate();preview.srcdoc="";status.textContent="Use up to 8 sections formatted Heading | Content and a #contact/#about/#details or HTTPS action link.";return;
+}
+const extra=blockLines.map((line,i)=>{const n=line.indexOf("|"),heading=escapeHtml(line.slice(0,n).trim()),copy=escapeHtml(line.slice(n+1).trim());return '<section id="extra-'+(i+1)+'"><h2>'+heading+'</h2><p>'+copy+'</p></section>'}).join("");
+const action='<a class="main-action" href="'+escapeHtml(actionUrl)+'">'+cta+'</a>';
+const hero=heroData&&allowedImage.test(heroData)?'<figure class="hero-photo"><img src="'+heroData+'" alt="'+escapeHtml(data.heroAlt.trim()||"Cover photo")+'"></figure>':"";
+if(!name||!tagline||email&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)){siteHtml="";preview.srcdoc="";download.disabled=true;status.textContent="Enter a name, description and valid email, if supplied.";return;}
+const contact=email?'<a class="contact-link" href="mailto:'+escapeHtml(email)+'">'+cta+'</a>':'<p>Contact details coming soon.</p>';
+siteHtml='<!doctype html>\n<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="description" content="'+tagline+'"><title>'+name+'</title><style>:root{font-family:system-ui,sans-serif;color:'+dark+';background:'+light+'}*{box-sizing:border-box}body{margin:0}header{padding:75px 7%;background:'+dark+';color:white}h1{font-size:clamp(2rem,6vw,4rem)}header p{font-size:1.25rem;color:#fff}nav{padding:17px 7%;background:'+accent+'}nav a{color:#fff;margin-right:24px}figure.hero-photo{margin:0;background:#e8eef2}figure.hero-photo img{display:block;width:100%;max-height:430px;object-fit:cover}header .main-action{display:inline-block;margin-top:10px;padding:13px 22px;background:white;color:'+dark+';border-radius:8px;font-weight:700;text-decoration:none}main{max-width:900px;margin:auto;padding:32px 7%}section{padding:26px 0;border-bottom:1px solid #8a9aa8}p{line-height:1.65}a{color:'+dark+'}footer{padding:24px 7%;background:'+dark+';color:white}:focus-visible{outline:3px solid #f3b04b}</style></head><body><nav><a href="#about">About</a><a href="#details">Explore</a><a href="#contact">Contact</a></nav><header><h1>'+name+'</h1><p>'+tagline+'</p>'+action+'</header>'+hero+'<main><section id="about"><h2>'+escapeHtml(labels[0])+'</h2><p>'+(about||tagline).replace(/\n/g,"<br>")+'</p></section><section id="details"><h2>'+escapeHtml(labels[1])+'</h2><p>'+(details||"Explore what comes next.").replace(/\n/g,"<br>")+'</p></section>'+extra+'<section id="contact"><h2>'+escapeHtml(labels[2])+'</h2>'+contact+'</section></main><footer>Made with Fortuna Hybrid — your website belongs to you.</footer></body></html>';
+preview.srcdoc=siteHtml;
+fileName=(data.name.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"").slice(0,55)||"website")+".html";
+download.disabled=false;
+status.textContent="Website built. The preview is ready; Save website creates a file you can open or upload anywhere.";
+}
+form.addEventListener("submit",e=>{e.preventDefault();build()});
+let refreshTimer;
+form.addEventListener("input",e=>{if(e.target.id==="hero"||e.target.id==="openProject")return;invalidate();clearTimeout(refreshTimer);refreshTimer=setTimeout(build,220)});
+form.addEventListener("change",e=>{if(e.target.id==="hero"||e.target.id==="openProject")return;clearTimeout(refreshTimer);build()});
+download.addEventListener("click",()=>{if(siteHtml)saveBlob(siteHtml,"text/html;charset=utf-8",fileName)});
+
+// A cover photo is embedded in the exported HTML; no external image hosting is required.
+document.getElementById("hero").addEventListener("change",async e=>{
+  const file=e.target.files?.[0];invalidate();
+  if(!file){heroData="";build();return;}
+  if(!["image/png","image/jpeg","image/webp","image/gif"].includes(file.type)||file.size>MAX_IMAGE_BYTES){
+    e.target.value="";heroData="";status.textContent="Choose a PNG, JPEG, WebP or GIF under 1.5 MB.";return;
+  }
+  try{
+    const data=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=()=>reject(new Error("Image read failed"));reader.readAsDataURL(file)});
+    if(typeof data!=="string"||!allowedImage.test(data))throw new Error("Unsupported image data");
+    heroData=data;build();
+  }catch{heroData="";status.textContent="Unable to read cover photo. Try a different image."}
+});
+
+// Portable editable source: store only this project\'s whitelisted form values and optional image.
+document.getElementById("saveProject").addEventListener("click",()=>{
+  const values=Object.fromEntries(new FormData(form).entries());
+  const fields=Object.fromEntries(projectFields.map(key=>[key,String(values[key]||"")]));
+  const data=JSON.stringify({version:1,fields,heroData});
+  const name=(values.name||"website").toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"").slice(0,55)||"website";
+  saveBlob(data,"application/json;charset=utf-8",name+"-project.json");
+  status.textContent="Editable project saved. Keep the JSON to revise your site later.";
+});
+
+document.getElementById("openProject").addEventListener("change",async e=>{
+  const file=e.target.files?.[0];if(!file)return;
+  invalidate();clearTimeout(refreshTimer);e.target.value="";
+  if(file.size>MAX_PROJECT_BYTES){status.textContent="Project is larger than 2.6 MB.";return;}
+  try{
+    const parsed=JSON.parse(await file.text());
+    if(parsed.version!==1||!parsed.fields||typeof parsed.fields!=="object"||Array.isArray(parsed.fields))throw new Error("Unsupported project");
+    if(typeof parsed.heroData!=="string"||parsed.heroData.length>2100000||(parsed.heroData&&!allowedImage.test(parsed.heroData)))throw new Error("Invalid cover photo");
+    for(const field of projectFields){
+      if(optionalProjectFields.has(field)&&parsed.fields[field]===undefined)parsed.fields[field]=field==="actionUrl"?"#contact":"";
+      if(typeof parsed.fields[field]!=="string")throw new Error("Missing or invalid "+field);
+      const input=form.elements.namedItem(field);
+      if(!input||parsed.fields[field].length>(Number(input.maxLength)>0?input.maxLength:350))throw new Error("Invalid "+field);
+      if(input.tagName==="SELECT"&&![...input.options].some(opt=>opt.value===parsed.fields[field]))throw new Error("Invalid selection");
+    }
+    for(const field of projectFields)form.elements.namedItem(field).value=parsed.fields[field];
+    heroData=parsed.heroData;document.getElementById("hero").value="";build();
+    status.textContent="Editable project restored. Review and download your updated website.";
+  }catch(err){status.textContent="Cannot load project: "+err.message+"; your current fields were not replaced.";build();}
+});
+build();
+</script></body></html>
