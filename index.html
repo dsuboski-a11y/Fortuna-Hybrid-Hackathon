@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Fortuna Hybrid — local-first task assistant</title>
+<meta name="description" content="A local-first AI task planner with optional cloud fallback. Prototype: no tasks are executed automatically.">
+<style>
+:root{font-family:system-ui,-apple-system,Segoe UI,sans-serif;color-scheme:dark;background:#0b1020;color:#edf4ff}*{box-sizing:border-box}body{margin:0}main{max-width:800px;margin:auto;padding:clamp(18px,5vw,48px)}h1{font-size:clamp(2rem,5vw,3.25rem);margin:0 0 8px}p{color:#c8d4ee;line-height:1.6}.eyebrow{color:#97b7ff;text-transform:uppercase;letter-spacing:.12em;font-weight:700}label{display:block;font-weight:700;margin-bottom:10px}textarea{width:100%;min-height:130px;resize:vertical;border:1px solid #64748b;border-radius:12px;background:#17213b;color:white;padding:16px;font:inherit}button{border:0;border-radius:10px;padding:13px 20px;background:#9ec2ff;color:#071226;font:inherit;font-weight:700;cursor:pointer}button:disabled{opacity:.5;cursor:not-allowed}button.secondary{background:#263758;color:white;border:1px solid #5c729b}.actions{display:flex;gap:12px;flex-wrap:wrap;margin-top:15px}.panel{border:1px solid #415476;border-radius:16px;padding:22px;margin:24px 0;background:#151f36}.status{font-weight:700;color:#d9ecff}.muted{font-size:.93rem}pre{white-space:pre-wrap;overflow-wrap:anywhere;font-family:inherit;line-height:1.6}a{color:#aacbff}*:focus-visible{outline:3px solid #fdd579;outline-offset:3px}
+</style></head>
+<body><main><p><strong><a href="launch-pilot.html">LaunchPilot: build a complete offline launch kit</a></strong> · <strong><a href="firebase-poc.html">Firebase AI Logic proof of concept (cloud first, optional hybrid)</a></strong> · <a href="ai-builder.html">Optional local AI developer demo</a> · <a href="site-builder.html">No-AI template builder</a></p><div class="eyebrow">Fortuna prototype · local first</div><h1>Turn a goal into a plan</h1><p>Write what you want to accomplish. Fortuna will try AI on this computer first. Cloud assistance is optional and may incur costs to the service operator.</p>
+<section class="panel"><label for="goal">What do you want to make?</label><textarea id="goal" maxlength="2000" placeholder="Build an accessible website for our co-op…"></textarea><div class="actions"><button id="start">Create a plan</button><button id="cancel" class="secondary" disabled>Cancel</button></div><p class="muted">This prototype produces a plan, not a finished website. It doesn't execute code or access private files.</p></section>
+<section class="panel" aria-label="Results"><p id="status" class="status" role="status" aria-live="polite">Ready. Your request stays on your device until you explicitly enable cloud fallback.</p><pre id="result" aria-live="polite"></pre><div class="actions"><button id="copy" class="secondary" disabled>Copy plan</button><button id="download" class="secondary" disabled>Save plan</button></div><p id="provider" class="muted"></p></section>
+<section class="panel"><label><input id="cloud" type="checkbox"> Allow cloud AI fallback</label><p class="muted">Cloud requests send your goal to a Firebase AI provider only after Firebase has been configured by the operator. No credentials belong in this webpage.</p></section>
+<footer><p class="muted">Experimental demo. Local support depends on your browser and a downloaded model. Cloud requires a configured Firebase project; otherwise it remains disabled. No ChatGPT account required.</p></footer>
+</main><script type="module">
+const $=id=>document.getElementById(id),start=$("start"),cancel=$("cancel"),goal=$("goal"),status=$("status"),result=$("result"),provider=$("provider"),copy=$("copy"),download=$("download");
+let controller=null;let busy=false;
+const setBusy=value=>{busy=value;start.disabled=value;cancel.disabled=!value;goal.disabled=value;};
+const setStatus=s=>status.textContent=s;
+const publish=answer=>{result.textContent=answer;copy.disabled=false;download.disabled=false;};
+copy.addEventListener("click",async()=>{try{await navigator.clipboard.writeText(result.textContent);setStatus("Plan copied.");}catch{setStatus("Copy unavailable. Select the plan text instead.");}});
+download.addEventListener("click",()=>{const blob=new Blob([result.textContent],{type:"text/plain;charset=utf-8"});const url=URL.createObjectURL(blob);const a=document.createElement("a");a.href=url;a.download="fortuna-plan.txt";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);});
+const timeout=(signal,ms)=>new Promise((_,reject)=>{const id=setTimeout(()=>reject(new Error("AI request timed out")),ms);signal.addEventListener("abort",()=>{clearTimeout(id);reject(new DOMException("Cancelled","AbortError"))},{once:true})});
+async function localPlan(input,signal){
+  if(typeof LanguageModel==="undefined" || typeof LanguageModel.availability!=="function")throw new Error("On-device AI is not available in this browser.");
+  const available=await LanguageModel.availability();
+  if(available==="unavailable")throw new Error("On-device AI model is unavailable.");
+  if(signal.aborted)throw new DOMException("Cancelled","AbortError");
+  setStatus(available==="downloadable"||available==="downloading"?"Downloading the local AI model…":"Creating plan on this device…");
+  const session=await LanguageModel.create({monitor(m){m.addEventListener("downloadprogress",event=>setStatus("Downloading model: "+Math.round(event.loaded*100)+"%"));}});
+  try{if(signal.aborted)throw new DOMException("Cancelled","AbortError");return await Promise.race([session.prompt("Give a practical, realistic, concise five-step plan and identify what remains unverified. Do not claim to have executed anything. Goal: "+input),timeout(signal,60000)]);}
+  finally{session.destroy?.();}
+}
+async function cloudPlan(input,signal){
+  const config=window.FORTUNA_FIREBASE_CONFIG;
+  if(!config?.apiKey||!config?.projectId||!config?.appId)throw new Error("Cloud fallback has not been configured.");
+  setStatus("Creating plan using cloud AI…");
+  const [{initializeApp},{getAI,getGenerativeModel,GoogleAIBackend}]=await Promise.all([import("https://www.gstatic.com/firebasejs/12.6.0/firebase-app.js"),import("https://www.gstatic.com/firebasejs/12.6.0/firebase-ai.js")]);
+  const app=initializeApp(config);
+  const model=getGenerativeModel(getAI(app,{backend:new GoogleAIBackend()}),{model:"gemini-2.5-flash"});
+  const response=await Promise.race([model.generateContent("Give a practical five-step implementation plan; do not claim to have executed code. Goal: "+input),timeout(signal,45000)]);
+  return response.response.text();
+}
+start.addEventListener("click",async()=>{
+  if(busy)return;
+  const input=goal.value.trim();if(!input){setStatus("Enter a goal first.");goal.focus();return;}
+  controller=new AbortController();const signal=controller.signal;setBusy(true);result.textContent="";provider.textContent="";copy.disabled=true;download.disabled=true;
+  try{
+    try{const answer=await localPlan(input,signal);if(signal.aborted)throw new DOMException("Cancelled","AbortError");publish(answer);provider.textContent="Provider: on-device browser AI (not cloud)";setStatus("Plan created locally.");}
+    catch(localError){
+      if(signal.aborted)throw localError;
+      if(!$("cloud").checked){setStatus("Local AI unavailable. Cloud fallback is off.");provider.textContent=String(localError.message);return;}
+      try{const answer=await cloudPlan(input,signal);if(signal.aborted)throw new DOMException("Cancelled","AbortError");publish(answer);provider.textContent="Provider: Firebase cloud AI";setStatus("Plan created in cloud.");}
+      catch(cloudError){setStatus("No AI result available.");provider.textContent="Local: "+localError.message+" | Cloud: "+cloudError.message;}
+    }
+  }catch(e){setStatus(e.name==="AbortError"?"Cancelled.":"Unable to produce a plan.");provider.textContent=e.name==="AbortError"?"":e.message;}
+  finally{setBusy(false);controller=null;}
+});
+cancel.addEventListener("click",()=>controller?.abort());
+</script></body></html>
