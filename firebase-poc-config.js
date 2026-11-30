@@ -1,12 +1,13 @@
 // Fortuna Website — registered Firebase Web app configuration.
-// These are public-facing Firebase SDK configuration identifiers provided
-// by the project owner. They are not a service-account secret. Restrict the
-// API key as appropriate for the authorized website/origins.
+// This public source snapshot deliberately omits the Firebase Web API key.
+// Configure a restricted client key from your own Firebase project only in a
+// local/deployment-specific copy. Do not commit the key to this public repo.
+// The production Firebase app may still serve its browser configuration.
 // Source: Firebase Console > Project settings > Your apps > SDK setup.
-// The separate Firebase App Check reCAPTCHA Enterprise SITE KEY still needs
-// configuration. Without it the prototype deliberately sends no model calls.
+// The included App Check site key is public-facing (not a private secret).
+// Without an authorized Web API key, inference stays unavailable.
 window.FORTUNA_FIREBASE_CONFIG = {
-  apiKey: "AIzaSyCLk_TV_JjpOGM1jWjE10H6E2n00MW2fTg",
+  apiKey: "",
   authDomain: "fortuna-website-d0154.firebaseapp.com",
   projectId: "fortuna-website-d0154",
   storageBucket: "fortuna-website-d0154.firebasestorage.app",
