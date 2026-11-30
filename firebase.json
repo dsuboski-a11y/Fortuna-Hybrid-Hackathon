@@ -1,0 +1,25 @@
+{
+  "hosting": {
+    "site": "fortuna-website-d0154",
+    "public": ".",
+    "ignore": [
+      "firebase.json",
+      ".firebaserc",
+      "**/.*",
+      "**/node_modules/**",
+      "tests/**",
+      "**/tests/**",
+      "**/*.py",
+      "**/*.md",
+      "**/*.log",
+      "**/package-lock.json",
+      "**/*.pem",
+      "**/*.key",
+      "**/*.p12",
+      "**/*.pfx",
+      "**/*service-account*.json",
+      "**/*credentials*.json",
+      "**/.env*"
+    ]
+  }
+}
